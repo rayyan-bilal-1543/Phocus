@@ -24,7 +24,12 @@ object AppProfiles {
         )
     )
 
+    private val SUGGESTED: Set<String> = PROFILES.keys + setOf("com.netflix.mediaclient", "com.pinterest")
+
     fun domainsFor(pkg: String): List<String> = PROFILES[pkg] ?: emptyList()
+
+    /** Popular apps people usually want to limit; shown first on the Apps tab. */
+    fun isSuggested(pkg: String): Boolean = SUGGESTED.contains(pkg)
 }
 
 /**

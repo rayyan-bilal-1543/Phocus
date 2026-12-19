@@ -39,7 +39,7 @@ object Prefs {
         sp(ctx).edit().putInt(KEY_GRACE, v).apply()
     }
 
-    fun getMuteNotifications(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_MUTE, true)
+    fun getMuteNotifications(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_MUTE, false)
 
     fun setMuteNotifications(ctx: Context, v: Boolean) {
         sp(ctx).edit().putBoolean(KEY_MUTE, v).apply()
