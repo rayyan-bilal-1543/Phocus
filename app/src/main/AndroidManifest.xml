@@ -1,9 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Lets the app list launchable apps and name the app that owns a dropped connection. -->
+    <!-- Focus session service (shows a small ongoing notification while Focus is on) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- "Display over other apps": shows the focus screen on top of restricted apps -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- "Usage access": tells Phocus which app is in the foreground (package name only) -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- Lets the app list launchable apps and detect banking/payment apps to protect. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -28,13 +43,10 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".WebsitesActivity"
-            android:exported="false" />
-
-        <activity
-            android:name=".ExperimentActivity"
-            android:exported="false" />
+        <activity android:name=".ui.SetupActivity" android:exported="false" />
+        <activity android:name=".ui.ProtectedAppsActivity" android:exported="false" />
+        <activity android:name=".WebsitesActivity" android:exported="false" />
+        <activity android:name=".ExperimentActivity" android:exported="false" />
 
         <!-- Local VPN: DNS filtering, resolver interception, DNS-guided IP blocking. -->
         <service
@@ -46,23 +58,20 @@
             </intent-filter>
         </service>
 
-        <!-- Detects the foreground app (package name only) to show the block / cooldown screen. -->
+        <!-- Runs only during a focus session: detects the foreground app and shows the focus screen. -->
         <service
-            android:name=".focus.PhocusAccessibilityService"
-            android:exported="true"
-            android:label="@string/app_name"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
+            android:name=".focus.FocusMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="focus_session_app_monitoring" />
         </service>
 
-        <!-- Silences notifications from restricted apps during Focus. -->
+        <!-- Optional and OFF by default: silences notifications of restricted apps once the user opts in. -->
         <service
             android:name=".focus.PhocusNotificationListener"
+            android:enabled="false"
             android:exported="true"
             android:label="@string/app_name"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
@@ -71,7 +80,6 @@
             </intent-filter>
         </service>
 
-        <!-- Lets the app share exported CSV files. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

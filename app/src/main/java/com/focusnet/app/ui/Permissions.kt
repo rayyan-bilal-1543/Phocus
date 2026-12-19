@@ -1,47 +1,88 @@
 package com.focusnet.app.ui
 
+import android.Manifest
+import android.app.AppOpsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import androidx.appcompat.app.AlertDialog
-import androidx.core.app.NotificationManagerCompat
-import com.focusnet.app.focus.PhocusAccessibilityService
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.os.Process
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import com.focusnet.app.focus.PhocusNotificationListener
 
-/** Permission checks and the prominent disclosure shown before the Accessibility settings. */
+/** Permission checks and the shortcuts to the matching system screens. */
 object Permissions {
 
-    fun isAccessibilityEnabled(ctx: Context): Boolean {
-        if (PhocusAccessibilityService.instance != null) return true
-        val enabled = android.provider.Settings.Secure.getString(
-            ctx.contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        val me = ComponentName(ctx, PhocusAccessibilityService::class.java)
-        return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
+    /** "Usage access": lets Phocus see which app is in the foreground (package name only). */
+    fun hasUsageAccess(ctx: Context): Boolean {
+        val ops = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        @Suppress("DEPRECATION")
+        val mode = ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+        return mode == AppOpsManager.MODE_ALLOWED
     }
+
+    /** "Display over other apps": lets Phocus show the focus screen. */
+    fun hasOverlay(ctx: Context): Boolean = Settings.canDrawOverlays(ctx)
+
+    /** Android 13+ asks before an app may show its notification (needed for the focus notification). */
+    fun hasPostNotifications(ctx: Context): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun isIgnoringBatteryOptimizations(ctx: Context): Boolean {
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+        return pm.isIgnoringBatteryOptimizations(ctx.packageName)
+    }
+
+    /** Required for app lock: usage access + overlay. */
+    fun appLockReady(ctx: Context): Boolean = hasUsageAccess(ctx) && hasOverlay(ctx)
+
+    fun openUsageAccess(ctx: Context) {
+        ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+    }
+
+    fun openOverlay(ctx: Context) {
+        ctx.startActivity(
+            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+        )
+    }
+
+    fun openBattery(ctx: Context) {
+        ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+    }
+
+    // ---- optional: silence notifications (the listener component is disabled until the user opts in)
+
+    private fun listener(ctx: Context) = ComponentName(ctx, PhocusNotificationListener::class.java)
 
     fun isNotificationAccessEnabled(ctx: Context): Boolean =
-        NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
+        androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
 
-    fun openAccessibilitySettings(ctx: Context) {
-        ctx.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    fun setNotificationListenerComponent(ctx: Context, enabled: Boolean) {
+        ctx.packageManager.setComponentEnabledSetting(
+            listener(ctx),
+            if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.DONT_KILL_APP
+        )
     }
 
-    fun openNotificationSettings(ctx: Context) {
-        ctx.startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    fun openNotificationAccess(ctx: Context) {
+        ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
 
-    /** Explains what the Accessibility service does before sending the user to the system settings. */
-    fun showAccessibilityDisclosure(ctx: Context, onSkip: (() -> Unit)?) {
-        AlertDialog.Builder(ctx)
-            .setTitle("Allow Phocus to detect open apps")
-            .setMessage(
-                "To show the focus screen over apps you restricted, Phocus uses Android's " +
-                    "Accessibility service.\n\nIt only checks which app is in the foreground. It does " +
-                    "not read what is on your screen, and nothing is sent off your device.\n\n" +
-                    "On the next screen, open Phocus and switch the service on."
-            )
-            .setPositiveButton("Agree and open settings") { _, _ -> openAccessibilitySettings(ctx) }
-            .setNegativeButton(if (onSkip != null) "Skip for now" else "Cancel") { _, _ -> onSkip?.invoke() }
-            .show()
+    /** Number of the four setup steps that are done. */
+    fun setupDoneCount(ctx: Context): Int {
+        var n = 0
+        if (hasUsageAccess(ctx)) n++
+        if (hasOverlay(ctx)) n++
+        if (hasPostNotifications(ctx)) n++
+        if (isIgnoringBatteryOptimizations(ctx)) n++
+        return n
     }
 }
