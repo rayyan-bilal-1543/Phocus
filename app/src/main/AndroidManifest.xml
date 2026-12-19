@@ -3,9 +3,20 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Lets the app list launchable apps and name the app that owns a dropped connection. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
+        android:name=".PhocusApp"
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/Theme.Phocus">
 
         <activity
@@ -17,7 +28,15 @@
             </intent-filter>
         </activity>
 
-        <!-- Local VPN that intercepts DNS queries only (baseline DNS sinkhole filter). -->
+        <activity
+            android:name=".WebsitesActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ExperimentActivity"
+            android:exported="false" />
+
+        <!-- Local VPN: DNS filtering, resolver interception, DNS-guided IP blocking. -->
         <service
             android:name=".vpn.DnsVpnService"
             android:exported="false"
@@ -27,7 +46,32 @@
             </intent-filter>
         </service>
 
-        <!-- Lets the app share the exported CSV query log. -->
+        <!-- Detects the foreground app (package name only) to show the block / cooldown screen. -->
+        <service
+            android:name=".focus.PhocusAccessibilityService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Silences notifications from restricted apps during Focus. -->
+        <service
+            android:name=".focus.PhocusNotificationListener"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Lets the app share exported CSV files. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

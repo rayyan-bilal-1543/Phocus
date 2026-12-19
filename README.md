@@ -1,52 +1,56 @@
-# Phocus (Stage 2 baseline): DNS filtering VPN for Android
+# Phocus: focus app with network-level blocking (Android)
 
-EE-353 Computer Networks project. Stage 2 contains the **baseline**: a local VPN that
-intercepts DNS lookups on the phone and sinkholes (blocks) domains on a blocklist.
-Nothing leaves the phone except normal DNS forwarding to the upstream resolver.
+EE-353 Computer Networks project. Phocus helps you stay focused: during a focus session it blocks or slows
+down distracting apps and websites. App control uses Android's Accessibility service; the networking part is a
+local VPN (no server, nothing leaves the phone except normal DNS forwarding) with three filter engines that are
+compared experimentally.
 
-## How it works
-1. `DnsVpnService` creates a VPN whose only route is a fake DNS server (10.111.222.2),
-   so only DNS packets enter the tunnel; all other traffic is untouched.
-2. Each UDP/53 query is parsed (`DnsMessage`). If the name matches the blocklist
-   (`DomainFilter`, suffix match on label boundaries) the app answers 0.0.0.0 / ::.
-   Otherwise the query is forwarded to 8.8.8.8 over a protected socket and the reply is relayed.
-3. Every decision and its latency is stored in `QueryLog` (screen + `dns_log.csv`).
+## Using the app
+1. **Apps tab**: tap an app and choose *Cooldown* (a countdown screen with a prompt before it opens) or *Blocked*
+   (blocked screen, plus its network domains are blocked).
+2. **Settings tab**: grant *Accessibility* (to detect the open app; the app shows a disclosure first) and *Notification
+   access* (to silence notifications). Choose the cooldown length, the grace period, and the **network engine**.
+3. **Home tab**: *Start focus*, pick a duration, accept the VPN prompt. *End focus* stops everything.
+4. **Settings > Blocked websites**: websites blocked for every app and browser during focus.
+5. **Activity tab**: live network numbers and events, export the log as CSV.
 
-## Files
+Set Private DNS to Off and turn Chrome Secure DNS off while testing the network filter.
+
+## Network engines (Settings > Network protection)
+| Engine | What it does | Addresses the limitation |
+|---|---|---|
+| **Basic** (`baseline_dns`) | Only DNS to the app's fake DNS server is seen. Blocked names get a sinkhole answer. | (reference) |
+| **Enhanced** (`resolver_intercept`) | Also routes 8 public resolver IPs into the tunnel: DNS sent to them is filtered, DoH/DoT packets to them are dropped, DoH host names are sinkholed. | Apps with a hard-coded resolver or DoH |
+| **Maximum** (`full_ip_guided`) | Also learns the real IPv4 addresses of blocked domains, routes them into the tunnel and drops their packets (the tunnel is rebuilt when new IPs are learned). | Cached IPs, long-lived connections, fallback IPs |
+
+Domains on shared hosting (Google front-ends, CDNs) are blocked by DNS only; their IPs are never dropped.
+
+## Code map
 | Path | Purpose |
 |---|---|
-| `vpn/DnsVpnService.kt` | VPN setup, packet loop, forwarding |
-| `vpn/PacketUtils.kt` | IPv4/UDP parsing and building, checksum |
-| `dns/DnsMessage.kt` | DNS question parsing, sinkhole reply |
-| `dns/DomainFilter.kt` | **Baseline blocking rule** (Stage 3 improvement goes next to it) |
-| `data/BlocklistStore.kt` | Saved blocklist |
-| `data/QueryLog.kt` | Counters, recent queries, CSV log |
-| `MainActivity.kt` | UI |
-| `tools/analyze_log.py` | Summary table + graphs from the exported CSV |
+| `ui/` | Home, Apps, Activity, Settings tabs; permission helper |
+| `focus/PhocusAccessibilityService.kt` | Foreground-app detection and the block / cooldown screen (overlay) |
+| `focus/PhocusNotificationListener.kt` | Silences notifications of restricted apps |
+| `vpn/DnsVpnService.kt` | VPN per engine, packet loop, DNS handling, dropping, IP learning, tunnel rebuild |
+| `vpn/PacketUtils.kt`, `dns/*` | Packet and DNS parsing/building, blocklist rule, resolver lists |
+| `data/*` | Focus state, per-app policies, blocklists, stats, logging, learned IPs |
+| `ExperimentRunner.kt`, `ExperimentActivity.kt` | Automated experiment (Settings > Experiments) |
+| `tools/analyze_experiment.py`, `tools/analyze_log.py` | Tables and graphs from the exported CSV files |
 
 ## Build and run
-1. Install Android Studio and open this folder (File > Open). Accept SDK/Gradle downloads (needs internet).
-2. On the phone: Settings > About phone > tap Build number 7 times, then enable Developer options > USB debugging.
-3. Connect by USB, choose the phone in the device list, press Run.
-4. Tap **Start filter** and accept the Android VPN prompt (the key icon appears in the status bar).
+Open the folder in Android Studio, let Gradle sync, connect the phone (USB debugging), press Run.
 
-If Gradle sync complains about the wrapper: create a new "Empty Views Activity" project
-(package `com.focusnet.app`, min SDK 26, Kotlin), then copy `app/src/main/*` and
-`app/build.gradle.kts` from this project over it.
+## Experiment (results for the report)
+1. Focus OFF: Settings > Experiments > **Capture real IPs** (once).
+2. For each of: focus off (`no_filter`), then each engine: choose the engine in Settings, Home > Start focus
+   (*Until I stop it*; wait 20 s for Maximum), Settings > Experiments > **Run experiment**.
+3. **Export results**, then `python tools/analyze_experiment.py phocus_experiment_results.csv`.
+Scenarios: S1 phone DNS + connect, S2 query 8.8.8.8 directly + connect, S3 connect to a saved IP with no DNS.
+Controls: 10 ordinary sites (false positives). Overhead: 15 uncached lookups through the phone DNS and 15 direct to 8.8.8.8.
 
-## Before testing
-- Settings > Network > Private DNS: **Off** (or Automatic). Chrome: turn off Secure DNS.
-  Otherwise those lookups bypass the filter (this is a baseline limitation you will test later).
-- Tecno/HiOS: Settings > Apps > Phocus > Battery > No restrictions, and lock the app in Recents,
-  or the system may kill the VPN in the background.
-- The first lookups after starting can be slow while Android decides how to use the new DNS server.
-
-## Stage 2 tests to run and save
-1. Open instagram.com / tiktok.com in a browser and in their apps: expect BLOCKED entries and failure to load.
-2. Open 10 normal sites (control list): expect ALLOWED and normal loading (check false positives).
-3. Browse for a few minutes, then **Export CSV** and run `python tools/analyze_log.py dns_log.csv`.
-4. Use the figures and the summary table in your milestone report. Take screenshots of the app too.
-
-## Known baseline limitations (document these)
-DNS over TCP, DNS-over-HTTPS/TLS, apps with their own resolvers, hard-coded IPs, and IPv6-only
-DNS are not seen by this filter. These are what the Stage 3 improvement targets.
+## Known limitations
+- IPv4 only; DNS over TCP not handled.
+- IP blocking works per learned address; unknown shared addresses could cause false positives (measured by the controls).
+- Strict Private DNS / custom Chrome Secure DNS stop working in Enhanced/Maximum by design.
+- SNI inspection was not implemented (it needs a user-space TCP stack).
+- Play Store release needs a policy review of the VpnService and Accessibility declarations (see the report).
