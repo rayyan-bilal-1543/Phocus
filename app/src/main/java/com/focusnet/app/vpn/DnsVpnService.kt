@@ -1,32 +1,50 @@
 package com.focusnet.app.vpn
 
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.VpnService
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.focusnet.app.data.BlocklistStore
+import com.focusnet.app.data.FilterMode
+import com.focusnet.app.data.FocusState
+import com.focusnet.app.data.IpBlockRegistry
+import com.focusnet.app.data.PolicyEngine
 import com.focusnet.app.data.QueryLog
+import com.focusnet.app.data.Prefs
+import com.focusnet.app.data.SharedInfra
 import com.focusnet.app.dns.DnsMessage
 import com.focusnet.app.dns.DomainFilter
+import com.focusnet.app.dns.ResolverList
+import com.focusnet.app.dns.SeedHosts
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
- * BASELINE: DNS-only local VPN.
+ * Local VPN used by Phocus. It runs in one of three modes (see FilterMode):
  *
- * Idea: the tunnel advertises a fake DNS server (VIRTUAL_DNS) and routes ONLY that
- * address into the tunnel, so the phone's normal traffic is untouched and only DNS
- * lookups reach this service. For every DNS query we either
- *   - answer it ourselves with a sinkhole address (domain is on the blocklist), or
- *   - forward it to a real resolver (UPSTREAM_DNS) over a protected socket and relay the answer.
- * Every decision and its latency is written to QueryLog for the experiments.
+ * BASELINE  The tunnel advertises a fake DNS server and routes ONLY that address, so only
+ *           DNS lookups reach this service. Blocked names get a sinkhole answer, other
+ *           queries are forwarded to a real resolver over a protected socket.
  *
- * Known baseline limitations (to be documented in the report): DNS over TCP, DoH/DoT
- * and apps with their own resolvers or hard-coded IPs are not seen by this filter.
+ * RESOLVER  Also routes the addresses of well-known public resolvers into the tunnel.
+ *           DNS sent to them is filtered too (apps with hard-coded resolvers), and every
+ *           other packet to them (DoH/DoT/DoQ) is dropped so clients fall back to the
+ *           filtered system DNS.
+ *
+ * FULL      Also learns the real IPv4 addresses of blocked domains (by asking the upstream
+ *           resolver), routes them into the tunnel and drops their packets. This blocks apps
+ *           that use cached addresses, long-lived connections or fallback IPs.
+ *           Routes can only be set when the VPN is established, so the tunnel is rebuilt
+ *           whenever new addresses are learned.
  */
 class DnsVpnService : VpnService() {
 
@@ -37,15 +55,38 @@ class DnsVpnService : VpnService() {
         const val VIRTUAL_DNS = "10.111.222.2"
         const val UPSTREAM_DNS = "8.8.8.8"
         private const val UPSTREAM_TIMEOUT_MS = 4000
+        private const val LEARN_MIN_INTERVAL_MS = 60_000L
+        private const val REBUILD_MIN_INTERVAL_MS = 8_000L
+        private const val DROP_LOG_INTERVAL_MS = 5_000L
 
         @Volatile
         var isRunning = false
+
+        @Volatile
+        var activeMode: FilterMode = FilterMode.BASELINE
     }
 
-    private var tunnel: ParcelFileDescriptor? = null
-    private var loopThread: Thread? = null
+    /** One VPN interface instance and the stream used to write packets back to it. */
+    private class Tunnel(val pfd: ParcelFileDescriptor) {
+        val out = FileOutputStream(pfd.fileDescriptor)
+
+        @Volatile
+        var open = true
+    }
+
+    @Volatile
+    private var tunnel: Tunnel? = null
     private val executor = Executors.newFixedThreadPool(8)
+    private val learnExecutor = Executors.newFixedThreadPool(4)
+    private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private val upstreamAddress: InetAddress by lazy { InetAddress.getByName(UPSTREAM_DNS) }
+    private val lastLearned = ConcurrentHashMap<String, Long>()
+    private val lastDropLog = ConcurrentHashMap<Int, Long>()
+
+    @Volatile
+    private var lastRebuild = 0L
+
+    // ------------------------------------------------------------------ lifecycle
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
@@ -62,72 +103,163 @@ class DnsVpnService : VpnService() {
         BlocklistStore.load(applicationContext)
         QueryLog.init(applicationContext)
 
-        val pfd = try {
-            Builder()
-                .setSession("Phocus DNS Filter")
-                .setMtu(1500)
-                .addAddress(VPN_ADDRESS, 24)
-                .addDnsServer(VIRTUAL_DNS)
-                .addRoute(VIRTUAL_DNS, 32)   // only DNS goes through the tunnel
-                .establish()
-        } catch (e: Exception) {
-            null
-        }
-        if (pfd == null) {
+        val mode = Prefs.getMode(applicationContext)
+        activeMode = mode
+        QueryLog.setMode(mode.logName)
+        DomainFilter.setDohBlocking(mode != FilterMode.BASELINE)
+        IpBlockRegistry.clear()
+        lastLearned.clear()
+        lastDropLog.clear()
+
+        val t = establishTunnel()
+        if (t == null) {
             stopSelf()
             return
         }
-        tunnel = pfd
+        tunnel = t
         isRunning = true
-        loopThread = Thread({ runLoop(pfd) }, "dns-vpn-loop").also { it.start() }
+        startReader(t)
+
+        // End the VPN when a timed focus session runs out.
+        scheduler.scheduleWithFixedDelay({
+            try { checkFocusExpiry() } catch (_: Exception) { }
+        }, 15, 15, TimeUnit.SECONDS)
+
+        if (mode == FilterMode.FULL) {
+            // Learn real IPs now and every 5 minutes; rebuild routes when new IPs appear.
+            scheduler.scheduleWithFixedDelay({
+                try { learnAll() } catch (_: Exception) { }
+            }, 0, 300, TimeUnit.SECONDS)
+            scheduler.scheduleWithFixedDelay({
+                try { maybeRebuild() } catch (_: Exception) { }
+            }, 4, 4, TimeUnit.SECONDS)
+        }
     }
 
     private fun stopVpn() {
         isRunning = false
-        try {
-            tunnel?.close()
-        } catch (_: IOException) {
-        }
+        val t = tunnel
         tunnel = null
+        if (t != null) closeTunnel(t)
     }
 
-    /** Reads packets from the tunnel and hands each one to a worker thread. */
-    private fun runLoop(pfd: ParcelFileDescriptor) {
-        val input = FileInputStream(pfd.fileDescriptor)
-        val output = FileOutputStream(pfd.fileDescriptor)
-        val buf = ByteArray(32767)
+    override fun onRevoke() {
+        stopVpn()
+        super.onRevoke()
+    }
+
+    override fun onDestroy() {
+        stopVpn()
+        executor.shutdownNow()
+        learnExecutor.shutdownNow()
+        scheduler.shutdownNow()
+        super.onDestroy()
+    }
+
+    // ------------------------------------------------------------------ tunnel
+
+    /** Builds the VPN interface with the routes needed by the active mode. */
+    private fun establishTunnel(): Tunnel? {
+        val b = Builder()
+            .setSession("Phocus DNS Filter")
+            .setMtu(1500)
+            .addAddress(VPN_ADDRESS, 24)
+            .addDnsServer(VIRTUAL_DNS)
+            .addRoute(VIRTUAL_DNS, 32)                 // our fake DNS server
+        if (activeMode != FilterMode.BASELINE) {
+            for (ip in ResolverList.IPS) b.addRoute(ip, 32)
+        }
+        if (activeMode == FilterMode.FULL) {
+            for (ip in IpBlockRegistry.ips()) b.addRoute(PacketUtils.intToIp(ip), 32)
+        }
+        val pfd = try {
+            b.establish()
+        } catch (e: Exception) {
+            null
+        }
+        return if (pfd == null) null else Tunnel(pfd)
+    }
+
+    private fun closeTunnel(t: Tunnel) {
+        t.open = false
         try {
-            while (isRunning) {
-                val n = input.read(buf)
-                if (n < 0) break
-                if (n > 0) {
-                    val packet = buf.copyOf(n)
-                    executor.execute {
-                        try {
-                            handlePacket(packet, output)
-                        } catch (_: Exception) {
+            t.pfd.close()
+        } catch (_: IOException) {
+        }
+    }
+
+    /** Replaces the tunnel with a new one that includes the newly learned routes. */
+    @Synchronized
+    private fun rebuildTunnel() {
+        if (!isRunning) return
+        val old = tunnel
+        val fresh = establishTunnel() ?: return
+        tunnel = fresh
+        startReader(fresh)
+        if (old != null) closeTunnel(old)
+        lastRebuild = System.currentTimeMillis()
+        IpBlockRegistry.dirty = false
+        QueryLog.noteRebuild()
+    }
+
+    private fun checkFocusExpiry() {
+        if (FocusState.expireIfNeeded()) {
+            stopVpn()
+            stopSelf()
+        }
+    }
+
+    private fun maybeRebuild() {
+        if (!isRunning || !IpBlockRegistry.dirty) return
+        if (System.currentTimeMillis() - lastRebuild < REBUILD_MIN_INTERVAL_MS) return
+        rebuildTunnel()
+    }
+
+    /** Reads packets from one tunnel instance and hands each to a worker thread. */
+    private fun startReader(t: Tunnel) {
+        Thread({
+            val input = FileInputStream(t.pfd.fileDescriptor)
+            val buf = ByteArray(32767)
+            try {
+                while (isRunning && t.open) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    if (n > 0) {
+                        val packet = buf.copyOf(n)
+                        executor.execute {
+                            try {
+                                handlePacket(packet, t)
+                            } catch (_: Exception) {
+                            }
                         }
                     }
                 }
+            } catch (_: Exception) {
+                // tunnel closed or service stopping
             }
-        } catch (_: IOException) {
-            // tunnel closed
-        } finally {
-            isRunning = false
+        }, "phocus-reader").start()
+    }
+
+    // ------------------------------------------------------------------ packet handling
+
+    private fun handlePacket(packet: ByteArray, t: Tunnel) {
+        val t0 = System.nanoTime()
+        if (packet.size < 24) return
+        if (((packet[0].toInt() shr 4) and 0x0F) != 4) return          // IPv4 only
+        val ihl = (packet[0].toInt() and 0x0F) * 4
+        if (ihl < 20 || packet.size < ihl + 4) return
+        val proto = PacketUtils.u8(packet[9])
+
+        if (proto == 17 && packet.size >= ihl + 8 && PacketUtils.u16(packet, ihl + 2) == 53) {
+            handleDns(packet, ihl, t, t0)
+        } else {
+            handleDroppedFlow(packet, ihl, proto)
         }
     }
 
-    private fun handlePacket(packet: ByteArray, out: FileOutputStream) {
-        val t0 = System.nanoTime()
-        if (packet.size < 28) return
-        if (((packet[0].toInt() shr 4) and 0x0F) != 4) return          // IPv4 only
-        val ihl = (packet[0].toInt() and 0x0F) * 4
-        if (ihl < 20 || packet.size < ihl + 8) return
-        if (PacketUtils.u8(packet[9]) != 17) return                    // UDP only
+    /** DNS query (to our fake server or, in RESOLVER/FULL mode, to a hard-coded resolver). */
+    private fun handleDns(packet: ByteArray, ihl: Int, t: Tunnel, t0: Long) {
         val srcPort = PacketUtils.u16(packet, ihl)
-        val dstPort = PacketUtils.u16(packet, ihl + 2)
-        if (dstPort != 53) return
-
         val srcIp = packet.copyOfRange(12, 16)
         val dstIp = packet.copyOfRange(16, 20)
         val totalLen = minOf(PacketUtils.u16(packet, 2), packet.size)
@@ -136,6 +268,9 @@ class DnsVpnService : VpnService() {
         val dns = packet.copyOfRange(ihl + 8, ihl + 8 + dnsLen)
         val question = DnsMessage.parseQuestion(dns) ?: return
 
+        val dstText = PacketUtils.intToIp(PacketUtils.ipToInt(dstIp, 0))
+        val detail = if (dstText == VIRTUAL_DNS) "" else "via_$dstText"
+
         val blocked = DomainFilter.isBlocked(question.name)
         val response: ByteArray? = if (blocked) {
             DnsMessage.buildBlockedResponse(dns, question)
@@ -143,19 +278,72 @@ class DnsVpnService : VpnService() {
             forwardUpstream(dns)
         }
 
+        if (blocked && activeMode == FilterMode.FULL && question.type == DnsMessage.TYPE_A) {
+            val name = question.name
+            learnExecutor.execute {
+                try { learnHost(name) } catch (_: Exception) { }
+            }
+        }
+
         if (response == null) {
-            QueryLog.record(question.name, question.type, "TIMEOUT", elapsedMs(t0))
+            QueryLog.record(question.name, question.type, "TIMEOUT", elapsedMs(t0), detail)
             return
         }
         val reply = PacketUtils.buildUdpIpv4(dstIp, srcIp, 53, srcPort, response)
-        synchronized(out) { out.write(reply) }
+        synchronized(t.out) { t.out.write(reply) }
         QueryLog.record(
             question.name,
             question.type,
             if (blocked) "BLOCKED" else "ALLOWED",
-            elapsedMs(t0)
+            elapsedMs(t0),
+            detail
         )
     }
+
+    /**
+     * Any non-DNS packet that reaches the tunnel is going to a routed address: a learned
+     * blocked IP (FULL mode) or a public DoH/DoT resolver (RESOLVER/FULL mode). It is dropped.
+     * Every packet is counted; log lines are rate-limited to one per address every 5 seconds.
+     */
+    private fun handleDroppedFlow(packet: ByteArray, ihl: Int, proto: Int) {
+        if (activeMode == FilterMode.BASELINE) return
+        val dstIp = PacketUtils.ipToInt(packet, 16)
+        val isResolver = ResolverList.IP_INTS.contains(dstIp)
+        QueryLog.countDrop(isResolver)
+
+        val now = System.currentTimeMillis()
+        val last = lastDropLog[dstIp]
+        if (last != null && now - last < DROP_LOG_INTERVAL_MS) return
+        lastDropLog[dstIp] = now
+
+        var srcPort = 0
+        var dstPort = 0
+        if ((proto == 6 || proto == 17) && packet.size >= ihl + 4) {
+            srcPort = PacketUtils.u16(packet, ihl)
+            dstPort = PacketUtils.u16(packet, ihl + 2)
+        }
+        val ipText = PacketUtils.intToIp(dstIp)
+        val domain = IpBlockRegistry.domainFor(dstIp) ?: ipText
+        val pkg = ownerPackage(packet, proto, srcPort, dstPort)
+        val detail = "$ipText:$dstPort proto=$proto" + (if (pkg != null) " app=$pkg" else "")
+        QueryLog.record(domain, 0, if (isResolver) "DOH_DROP" else "IP_DROP", 0.0, detail)
+    }
+
+    /** Which app owns this connection? (Android 10+, only for connections in our tunnel.) */
+    private fun ownerPackage(packet: ByteArray, proto: Int, srcPort: Int, dstPort: Int): String? {
+        if (Build.VERSION.SDK_INT < 29 || (proto != 6 && proto != 17)) return null
+        return try {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val local = InetSocketAddress(InetAddress.getByAddress(packet.copyOfRange(12, 16)), srcPort)
+            val remote = InetSocketAddress(InetAddress.getByAddress(packet.copyOfRange(16, 20)), dstPort)
+            val uid = cm.getConnectionOwnerUid(proto, local, remote)
+            if (uid < 0) null else packageManager.getPackagesForUid(uid)?.firstOrNull()
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    // ------------------------------------------------------------------ upstream + learning
 
     /** Sends the query to the real resolver (socket is protected so it bypasses the VPN). */
     private fun forwardUpstream(dns: ByteArray): ByteArray? {
@@ -176,16 +364,30 @@ class DnsVpnService : VpnService() {
         }
     }
 
+    /** Resolves all seed hosts and blocklist domains and records their real IPs. */
+    private fun learnAll() {
+        val hosts = LinkedHashSet<String>()
+        hosts.addAll(SeedHosts.HOSTS)
+        hosts.addAll(PolicyEngine.allBlockedDomains())
+        for (h in hosts) {
+            learnExecutor.execute {
+                try { learnHost(h) } catch (_: Exception) { }
+            }
+        }
+    }
+
+    /** Asks the upstream resolver for the real A records of [host] and registers them. */
+    private fun learnHost(host: String) {
+        if (!SharedInfra.canIpBlock(host)) return      // shared hosting: DNS blocking only
+        val now = System.currentTimeMillis()
+        val previous = lastLearned[host]
+        if (previous != null && now - previous < LEARN_MIN_INTERVAL_MS) return
+        lastLearned[host] = now
+        val resp = forwardUpstream(DnsMessage.buildQuery(host, DnsMessage.TYPE_A)) ?: return
+        for (ip in DnsMessage.extractARecords(resp)) {
+            IpBlockRegistry.add(ip, host)
+        }
+    }
+
     private fun elapsedMs(t0: Long): Double = (System.nanoTime() - t0) / 1_000_000.0
-
-    override fun onRevoke() {
-        stopVpn()
-        super.onRevoke()
-    }
-
-    override fun onDestroy() {
-        stopVpn()
-        executor.shutdownNow()
-        super.onDestroy()
-    }
 }
