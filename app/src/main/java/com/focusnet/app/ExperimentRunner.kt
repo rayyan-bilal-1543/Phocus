@@ -78,7 +78,7 @@ class ExperimentRunner(private val ctx: Context) {
 
     // ------------------------------------------------------------------ capture
 
-    /** Saves one real IP per target (asked from 8.8.8.8). Must run with the filter OFF. */
+    /** Saves one real IP per target (as the phone's own DNS returns it). Must run with the filter OFF. */
     fun captureRealIps(log: (String) -> Unit, done: () -> Unit) {
         if (running) return
         if (DnsVpnService.isRunning) {
@@ -90,8 +90,9 @@ class ExperimentRunner(private val ctx: Context) {
         Thread {
             val saved = HashSet<String>()
             for (d in TARGETS) {
-                val r = rawDnsA(d)
-                val ip = r.ip
+                // An app caches the address its phone's DNS gave it, so capture that one.
+                val r = systemDns(d)
+                val ip = if (r.status == "OK") r.ip else null
                 if (ip != null) {
                     saved.add("$d=$ip")
                     post { log("saved $d -> $ip") }
