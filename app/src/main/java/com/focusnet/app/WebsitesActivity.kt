@@ -32,7 +32,7 @@ class WebsitesActivity : AppCompatActivity() {
 
         val et = findViewById<TextInputEditText>(R.id.etSite)
         val lv = findViewById<ListView>(R.id.lvSites)
-        adapter = ArrayAdapter(this, R.layout.item_row, mutableListOf<String>())
+        adapter = ArrayAdapter(this, R.layout.item_site, mutableListOf<String>())
         lv.adapter = adapter
 
         findViewById<MaterialButton>(R.id.btnAddSite).setOnClickListener {
@@ -58,5 +58,7 @@ class WebsitesActivity : AppCompatActivity() {
         adapter.clear()
         adapter.addAll(BlocklistStore.all())
         adapter.notifyDataSetChanged()
+        findViewById<android.view.View>(R.id.tvSitesEmpty).visibility =
+            if (adapter.count == 0) android.view.View.VISIBLE else android.view.View.GONE
     }
 }

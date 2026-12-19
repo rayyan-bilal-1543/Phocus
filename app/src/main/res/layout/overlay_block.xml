@@ -16,41 +16,43 @@
         <ImageView
             android:id="@+id/ovIcon"
             android:layout_width="72dp"
-            android:layout_height="72dp" />
+            android:layout_height="72dp"
+            android:importantForAccessibility="no" />
 
         <TextView
             android:id="@+id/ovTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="24dp"
             android:gravity="center"
-            android:textColor="@color/white"
-            android:textSize="24sp"
-            android:textStyle="bold" />
+            android:textAppearance="@style/Text.Display"
+            android:textColor="@color/overlay_text" />
 
         <TextView
             android:id="@+id/ovMessage"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="16dp"
             android:gravity="center"
-            android:textColor="#CBD5E1"
-            android:textSize="16sp" />
+            android:textAppearance="@style/Text.Title"
+            android:textColor="@color/overlay_text_soft"
+            android:textStyle="normal" />
 
         <FrameLayout
             android:id="@+id/ovRingBox"
-            android:layout_width="150dp"
-            android:layout_height="150dp"
-            android:layout_marginTop="28dp">
+            android:layout_width="152dp"
+            android:layout_height="152dp"
+            android:layout_marginTop="32dp">
 
             <com.google.android.material.progressindicator.CircularProgressIndicator
                 android:id="@+id/ovRing"
-                android:layout_width="150dp"
-                android:layout_height="150dp"
+                android:layout_width="152dp"
+                android:layout_height="152dp"
                 android:indeterminate="false"
-                app:indicatorColor="@color/white"
-                app:indicatorSize="140dp"
+                app:indicatorColor="@color/overlay_text"
+                app:indicatorSize="144dp"
                 app:trackColor="#33FFFFFF"
+                app:trackCornerRadius="4dp"
                 app:trackThickness="8dp" />
 
             <TextView
@@ -58,37 +60,37 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
-                android:textColor="@color/white"
-                android:textSize="44sp"
-                android:textStyle="bold" />
+                android:textAppearance="@style/Text.Number"
+                android:textColor="@color/overlay_text" />
         </FrameLayout>
 
         <TextView
             android:id="@+id/ovInfo"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="24dp"
             android:gravity="center"
-            android:textColor="#94A3B8"
-            android:textSize="14sp" />
+            android:textAppearance="@style/Text.Body"
+            android:textColor="@color/overlay_text_soft" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/ovPrimary"
+            style="@style/Widget.Phocus.Button"
             android:layout_width="match_parent"
-            android:layout_height="56dp"
-            android:layout_marginTop="28dp"
-            android:text="Go back to home"
-            android:textColor="@color/primary_dark"
-            app:backgroundTint="@color/white"
-            app:cornerRadius="16dp" />
+            android:layout_height="wrap_content"
+            android:layout_marginTop="32dp"
+            android:text="Go back home"
+            android:textColor="#312E81"
+            app:backgroundTint="#FFFFFF" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/ovSecondary"
             style="@style/Widget.MaterialComponents.Button.OutlinedButton"
             android:layout_width="match_parent"
             android:layout_height="56dp"
-            android:layout_marginTop="12dp"
-            android:textColor="@color/white"
+            android:layout_marginTop="16dp"
+            android:textAllCaps="false"
+            android:textColor="@color/overlay_text"
             app:cornerRadius="16dp"
             app:strokeColor="#66FFFFFF" />
     </LinearLayout>

@@ -68,6 +68,12 @@ object FocusState {
         return false
     }
 
+    /** Length of a timed session in ms, or 0 for an open-ended one. */
+    fun totalMs(): Long = if (endMs > 0L) endMs - startMs else 0L
+
+    /** Milliseconds since the session started (0 when no session is running). */
+    fun elapsedMs(): Long = if (isActive()) System.currentTimeMillis() - startMs else 0L
+
     /** Minutes of the current session so far (0 when no session is running). */
     fun elapsedMinutes(): Int {
         if (!isActive()) return 0

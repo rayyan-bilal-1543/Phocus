@@ -10,22 +10,19 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="Blocked websites"
-        android:textColor="@color/text_primary"
-        android:textSize="24sp"
-        android:textStyle="bold" />
+        android:textAppearance="@style/Text.Display" />
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:text="Blocked while Focus is on, in every app and browser. Subdomains are included. Domains of apps set to Blocked are added automatically. Long-press a site to remove it."
-        android:textColor="@color/text_secondary"
-        android:textSize="13sp" />
+        android:layout_marginTop="8dp"
+        android:text="Blocked for every app and browser during focus, including subdomains. Domains of apps set to Blocked are added automatically. Long-press a site to remove it."
+        android:textAppearance="@style/Text.Body" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="16dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -34,28 +31,45 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:hint="e.g. instagram.com">
+            android:hint="e.g. instagram.com"
+            app:boxCornerRadiusBottomEnd="16dp"
+            app:boxCornerRadiusBottomStart="16dp"
+            app:boxCornerRadiusTopEnd="16dp"
+            app:boxCornerRadiusTopStart="16dp">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/etSite"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:inputType="textUri"
-                android:maxLines="1" />
+                android:maxLines="1"
+                android:textAppearance="@style/Text.Body" />
         </com.google.android.material.textfield.TextInputLayout>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnAddSite"
+            style="@style/Widget.Phocus.Button"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:text="Add" />
     </LinearLayout>
 
+    <TextView
+        android:id="@+id/tvSitesEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:padding="24dp"
+        android:text="No websites yet. Add a site to block it everywhere during focus."
+        android:textAppearance="@style/Text.Body"
+        android:visibility="gone" />
+
     <ListView
         android:id="@+id/lvSites"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="8dp"
-        android:layout_weight="1" />
+        android:layout_weight="1"
+        android:divider="@color/divider"
+        android:dividerHeight="1dp" />
 </LinearLayout>

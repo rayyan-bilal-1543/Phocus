@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#0B1020</color>
+    <color name="surface">#151B2E</color>
+    <color name="primary">#818CF8</color>
+    <color name="primary_dark">#A5B4FC</color>
+    <color name="primary_tint">#232A4A</color>
+    <color name="primary_stroke">#33818CF8</color>
+    <color name="on_primary">#0B1020</color>
+    <color name="text_primary">#F1F5F9</color>
+    <color name="text_body">#CBD5E1</color>
+    <color name="text_secondary">#9AA6BC</color>
+    <color name="amber_text">#FBBF24</color>
+    <color name="amber_tint">#3A2E0F</color>
+    <color name="success">#4ADE80</color>
+    <color name="success_tint">#12301E</color>
+    <color name="divider">#26304A</color>
+    <color name="shadow_tint">#00000000</color>
+</resources>

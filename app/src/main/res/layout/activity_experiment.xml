@@ -16,7 +16,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:paddingTop="4dp"
-        android:text="1) With Focus OFF, tap Capture real IPs (once).\n2) Settings > Network protection: pick a mode. Home > Start focus (Until I stop). Come back here and tap Run experiment.\n3) Repeat for each mode (and once with Focus off), then Export results."
+        android:text="1) With Focus OFF, tap Capture real IPs (once).\n2) Settings > Network protection: pick a mode. Home > Start focus session (Until I stop it). Come back here and tap Run experiment.\n3) Repeat for each mode (and once with Focus off), then Export results."
         android:textSize="12sp" />
 
     <TextView
