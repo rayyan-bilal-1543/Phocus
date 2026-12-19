@@ -11,6 +11,19 @@ object PacketUtils {
         buf[off + 1] = v.toByte()
     }
 
+    /** Reads 4 bytes at [off] as an IPv4 address packed into an Int. */
+    fun ipToInt(b: ByteArray, off: Int): Int =
+        (u8(b[off]) shl 24) or (u8(b[off + 1]) shl 16) or (u8(b[off + 2]) shl 8) or u8(b[off + 3])
+
+    fun intToIp(ip: Int): String =
+        "${(ip ushr 24) and 0xFF}.${(ip ushr 16) and 0xFF}.${(ip ushr 8) and 0xFF}.${ip and 0xFF}"
+
+    /** "8.8.8.8" -> packed Int. */
+    fun parseIp(s: String): Int {
+        val p = s.split('.')
+        return (p[0].toInt() shl 24) or (p[1].toInt() shl 16) or (p[2].toInt() shl 8) or p[3].toInt()
+    }
+
     /** Internet checksum (RFC 1071) over buf[off, off+len). */
     fun checksum(buf: ByteArray, off: Int, len: Int): Int {
         var sum = 0L

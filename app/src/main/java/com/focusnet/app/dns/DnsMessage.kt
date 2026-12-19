@@ -5,10 +5,12 @@ import com.focusnet.app.vpn.PacketUtils
 /** The first question of a DNS query. [questionEnd] is the byte offset just after it. */
 data class DnsQuestion(val name: String, val type: Int, val questionEnd: Int)
 
-/** Minimal DNS wire-format helpers (RFC 1035), enough for the baseline filter. */
+/** Minimal DNS wire-format helpers (RFC 1035). */
 object DnsMessage {
     const val TYPE_A = 1
     const val TYPE_AAAA = 28
+
+    private val random = java.util.Random()
 
     /** Parses the first question of a query. Returns null if the message is malformed. */
     fun parseQuestion(data: ByteArray): DnsQuestion? {
@@ -71,5 +73,62 @@ object DnsMessage {
             PacketUtils.putU16(out, o, rdLen)               // RDLENGTH; RDATA stays all zeros
         }
         return out
+    }
+
+    /** Builds a standard recursive query for [name]. */
+    fun buildQuery(name: String, type: Int): ByteArray {
+        val labels = name.trimEnd('.').split('.')
+        var size = 12 + 1 + 4
+        for (l in labels) size += 1 + l.length
+        val out = ByteArray(size)
+        PacketUtils.putU16(out, 0, random.nextInt(0x10000))   // transaction ID
+        out[2] = 0x01                                          // RD = 1
+        PacketUtils.putU16(out, 4, 1)                          // QDCOUNT = 1
+        var o = 12
+        for (l in labels) {
+            out[o++] = l.length.toByte()
+            for (ch in l) out[o++] = ch.code.toByte()
+        }
+        out[o++] = 0
+        PacketUtils.putU16(out, o, type); o += 2
+        PacketUtils.putU16(out, o, 1)                          // CLASS IN
+        return out
+    }
+
+    /** Returns every IPv4 address (as Int) found in A records of the answer section. */
+    fun extractARecords(resp: ByteArray): List<Int> {
+        val result = ArrayList<Int>()
+        if (resp.size < 12) return result
+        val qd = PacketUtils.u16(resp, 4)
+        val an = PacketUtils.u16(resp, 6)
+        var off = 12
+        for (i in 0 until qd) {
+            off = skipName(resp, off)
+            if (off < 0 || off + 4 > resp.size) return result
+            off += 4
+        }
+        for (i in 0 until an) {
+            off = skipName(resp, off)
+            if (off < 0 || off + 10 > resp.size) return result
+            val type = PacketUtils.u16(resp, off)
+            val rdLen = PacketUtils.u16(resp, off + 8)
+            off += 10
+            if (off + rdLen > resp.size) return result
+            if (type == TYPE_A && rdLen == 4) result.add(PacketUtils.ipToInt(resp, off))
+            off += rdLen
+        }
+        return result
+    }
+
+    /** Returns the offset just after a (possibly compressed) name, or -1 if malformed. */
+    private fun skipName(d: ByteArray, start: Int): Int {
+        var off = start
+        while (true) {
+            if (off >= d.size) return -1
+            val len = PacketUtils.u8(d[off])
+            if (len == 0) return off + 1
+            if ((len and 0xC0) == 0xC0) return if (off + 2 <= d.size) off + 2 else -1
+            off += 1 + len
+        }
     }
 }
