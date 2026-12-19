@@ -1,7 +1,6 @@
 package com.focusnet.app.data
 
 import android.content.Context
-import com.focusnet.app.dns.DomainFilter
 
 /** Persists the user's blocked domains (SharedPreferences) and keeps DomainFilter in sync. */
 object BlocklistStore {
@@ -20,7 +19,7 @@ object BlocklistStore {
     fun load(ctx: Context) {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         domains = (prefs.getStringSet(KEY, null) ?: DEFAULTS).toMutableSet()
-        DomainFilter.update(domains)
+        PolicyEngine.rebuild()
     }
 
     @Synchronized
@@ -44,7 +43,7 @@ object BlocklistStore {
     private fun save(ctx: Context) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putStringSet(KEY, HashSet(domains)).apply()
-        DomainFilter.update(domains)
+        PolicyEngine.rebuild()
     }
 
     /** "https://www.Instagram.com/foo" -> "instagram.com" */
